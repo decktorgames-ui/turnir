@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Эмулятор игрока — Тест трансляции в судейскую</title>
+    <meta name="description" content="Тестовый клиент игрока для проверки WebRTC-трансляции камеры и удалённого переключения камер на сайте турнира.">
+    <link rel="stylesheet" href="styles.css">
+    <script src="vendor/peerjs.min.js"></script>
+    <script src="config.js"></script>
+    <style>
+        .sim-wrap {
+            max-width: 680px;
+            margin: 28px auto;
+            padding: 0 16px 36px;
+        }
+        .sim-preview {
+            aspect-ratio: 16 / 9;
+            background: #000;
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            border: 1px solid var(--border);
+            margin: 14px 0;
+        }
+        .sim-preview video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .sim-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 12px;
+        }
+        .sim-row input {
+            flex: 1;
+            min-width: 160px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 9px 12px;
+            font-family: var(--font-mono);
+            font-size: 13px;
+            color: var(--ink);
+        }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <h1>Эмулятор игрока (WebRTC-тест)</h1>
+            <p class="brand-sub">Отправляет камеру и звук в судейскую по тому же протоколу, что и APK</p>
+        </div>
+        <a class="btn" href="./">← Вернуться в судейскую</a>
+    </header>
+
+    <main class="sim-wrap">
+        <section class="panel-card">
+            <div class="status-indicator" id="sim-status" data-state="waiting">
+                <span class="status-dot"></span>
+                <span id="sim-status-text">Готов к запуску трансляции</span>
+            </div>
+
+            <div class="sim-row">
+                <input id="sim-name" type="text" value="Тестовый игрок" placeholder="Имя игрока / устройства">
+                <input id="sim-room" type="text" placeholder="Код комнаты">
+                <button id="sim-start" class="btn btn-primary" type="button">Запустить эфир</button>
+            </div>
+
+            <div class="sim-preview">
+                <video id="sim-video" playsinline autoplay muted></video>
+            </div>
+
+            <div class="sim-row">
+                <button id="sim-switch" class="btn" type="button" disabled>Переключить камеру локально</button>
+                <span id="sim-cam-label" style="align-self:center;font-size:13px;color:var(--ink-secondary);">Камера: не запущена</span>
+            </div>
+        </section>
+    </main>
+
+    <script>
+    (function () {
+        var CFG = window.TOURNAMENT_CONFIG || {};
+        var params = new URLSearchParams(window.location.search);
+        var roomInput = document.getElementById("sim-room");
+        var nameInput = document.getElementById("sim-name");
+        var startBtn = document.getElementById("sim-start");
+        var switchBtn = document.getElementById("sim-switch");
+        var videoEl = document.getElementById("sim-video");
+        var statusWrap = document.getElementById("sim-status");
+        var statusText = document.getElementById("sim-status-text");
+        var camLabel = document.getElementById("sim-cam-label");
+
+        roomInput.value = params.get("room") || CFG.room || "ntrhunter-turnir-2026";
+
+        var pid = "sim-" + Math.random().toString(36).slice(2, 8);
+        var facing = "user";
+        var stream = null;
+        var peer = null;
+        var dataConn = null;
+        var mediaCall = null;
+        var retryTimer = null;
+
+        function setStatus(st, txt) {
+            statusWrap.setAttribute("data-state", st);
+            statusText.textContent = txt;
+        }
+
+        function judgeId() {
+            var r = roomInput.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
+            return (CFG.peerPrefix || "tf-") + r + "-judge";
+        }
+
+        function meta() {
+            return {
+                pid: pid,
+                name: nameInput.value.trim() || "Тестовый игрок",
+                device: "Browser Simulator",
+                facing: facing,
+                visibility: document.visibilityState || "visible"
+            };
+        }
+
+        function sendStatus(extra) {
+            if (dataConn && dataConn.open) {
+                try {
+                    dataConn.send(Object.assign({ type: "status", ts: Date.now() }, meta(), extra || {}));
+                } catch (e) {}
+            }
+        }
+
+        async function openCamera(target) {
+            if (stream) {
+                stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            }
+            var s = null;
+            try {
+                s = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { exact: target }, width: { ideal: 640 }, height: { ideal: 480 } },
+                    audio: true
+                });
+            } catch (e) {
+                s = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: target },
+                    audio: true
+                });
+            }
+            stream = s;
+            facing = target;
+            videoEl.srcObject = stream;
+            videoEl.play().catch(function () {});
+            camLabel.textContent = "Камера: " + (facing === "environment" ? "Внешняя (тыловая)" : "Внутренняя (фронтальная)");
+            switchBtn.disabled = false;
+            return stream;
+        }
+
+        async function switchCamera(requested) {
+            var next = requested === "toggle" ? (facing === "user" ? "environment" : "user") : requested;
+            sendStatus({ switching: true });
+            try {
+                await openCamera(next);
+                var vt = stream.getVideoTracks()[0];
+                var replaced = false;
+                if (mediaCall && mediaCall.peerConnection && vt) {
+                    var sender = mediaCall.peerConnection.getSenders().find(function (s) {
+                        return s.track && s.track.kind === "video";
+                    });
+                    if (sender && sender.replaceTrack) {
+                        await sender.replaceTrack(vt);
+                        replaced = true;
+                    }
+                }
+                if (!replaced) placeCall();
+                sendStatus({ switching: false, error: null });
+            } catch (err) {
+                sendStatus({ switching: false, error: "Ошибка переключения камеры: " + err.name });
+            }
+        }
+
+        function placeCall() {
+            if (!peer || peer.destroyed || !stream) return;
+            if (mediaCall) { try { mediaCall.close(); } catch (e) {} }
+            mediaCall = peer.call(judgeId(), stream, { metadata: meta() });
+            if (mediaCall) {
+                setStatus("live", "Трансляция идёт в комнату «" + roomInput.value + "»");
+            }
+        }
+
+        function connectJudge() {
+            if (!peer || peer.destroyed || peer.disconnected || !stream) return;
+            if (!dataConn || !dataConn.open) {
+                dataConn = peer.connect(judgeId(), { reliable: true, metadata: meta() });
+                dataConn.on("open", function () {
+                    sendStatus();
+                    placeCall();
+                });
+                dataConn.on("data", function (msg) {
+                    if (msg && msg.type === "switch-camera") {
+                        switchCamera(msg.facing || "toggle");
+                    } else if (msg && msg.type === "request-status") {
+                        sendStatus();
+                    }
+                });
+                dataConn.on("close", function () {
+                    dataConn = null;
+                    setStatus("waiting", "Судья отключился — ожидаем переподключение…");
+                });
+            }
+            if (!mediaCall) placeCall();
+        }
+
+        startBtn.addEventListener("click", async function () {
+            startBtn.disabled = true;
+            setStatus("connecting", "Запрос доступа к камере и микрофону…");
+            try {
+                await openCamera("user");
+            } catch (err) {
+                setStatus("error", "Доступ к камере/микрофону отклонён (" + err.name + ")");
+                startBtn.disabled = false;
+                return;
+            }
+            setStatus("connecting", "Подключение к сигнальному серверу…");
+            var r = roomInput.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
+            peer = new window.Peer((CFG.peerPrefix || "tf-") + r + "-" + pid, CFG.peerOptions || {});
+            peer.on("open", function () {
+                setStatus("waiting", "Подключаюсь к судье…");
+                connectJudge();
+                if (!retryTimer) {
+                    retryTimer = setInterval(function () {
+                        if (!dataConn || !dataConn.open || !mediaCall) connectJudge();
+                    }, 4000);
+                }
+            });
+            peer.on("error", function (err) {
+                if (err.type === "peer-unavailable") {
+                    setStatus("waiting", "Ожидание открытия комнаты судьёй…");
+                } else {
+                    setStatus("error", "Ошибка PeerJS: " + err.type);
+                }
+            });
+        });
+
+        switchBtn.addEventListener("click", function () {
+            switchCamera("toggle");
+        });
+    })();
+    </script>
+</body>
+</html>
