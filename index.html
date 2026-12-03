@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="config.js"></script>
 <style>
 :root{--bg:#f2f7f5;--card:#fff;--ink:#0f2f2c;--mute:#5f7a76;--line:#d9e6e2;--brand:#0f9d8a;--brand2:#0b7d6d;--bad:#e5484d;--warn:#f0a020;--ok:#1fb56b}
 @media(prefers-color-scheme:dark){:root{--bg:#0c1816;--card:#13251f;--ink:#e6f3ef;--mute:#8fb0a8;--line:#22403a;--brand:#2dd4bf;--brand2:#5eead4}}
@@ -53,15 +54,15 @@ main{padding:0 clamp(16px,4vw,40px) 48px}
 <header>
   <div><h1>Судейская</h1><div class="sub" id="state">Комната не открыта</div></div>
   <div class="bar">
-    <input id="room" placeholder="Код турнира" maxlength="24" autocomplete="off">
+    <input id="room" placeholder="Ключ турнира (из config.js)" maxlength="24" autocomplete="off">
     <button id="open">Открыть комнату</button>
-    <button class="ghost" id="copy" hidden>Скопировать ссылку для игроков</button>
+    
   </div>
 </header>
 <main>
   <div class="stats"><span><b id="nLive">0</b>в эфире</span><span><b id="nAll">0</b>всего игроков</span></div>
   <div class="grid" id="grid"></div>
-  <div class="empty" id="empty">Введите код турнира и откройте комнату.<br>Игроки появятся здесь сами, когда начнут матч.</div>
+  <div class="empty" id="empty">Открываю комнату…<br>Игроки появятся здесь сами, когда игра запросит у них камеру.</div>
   <div id="log"></div>
 </main>
 <script>
@@ -70,7 +71,7 @@ const PREFIX='tf-';
 let peer=null,room='',players={};
 
 const params=new URLSearchParams(location.search);
-$('#room').value=params.get('room')||localStorage.getItem('tf_room')||'';
+$('#room').value=params.get('room')||(window.TF_CONFIG&&TF_CONFIG.room)||localStorage.getItem('tf_room')||'';
 
 function log(t){const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString()+'  '+t;$('#log').prepend(d)}
 function clean(s){return (s||'').toLowerCase().replace(/[^a-z0-9_-]/g,'').slice(0,24)}
@@ -85,7 +86,7 @@ $('#open').onclick=()=>{
   peer=new Peer(PREFIX+room+'-judge');
   peer.on('open',()=>{
     $('#state').textContent='Комната «'+room+'» открыта';
-    $('#copy').hidden=false;$('#empty').innerHTML='Комната открыта. Ждём игроков.<br>Код турнира: <code>'+room+'</code>';
+    $('#empty').innerHTML='Комната открыта. Ждём игроков.<br>Код турнира: <code>'+room+'</code>';
     log('Комната открыта');
   });
   peer.on('error',e=>{
@@ -106,10 +107,6 @@ $('#open').onclick=()=>{
   });
 };
 $('#room').addEventListener('keydown',e=>{if(e.key==='Enter')$('#open').click()});
-$('#copy').onclick=()=>{
-  const u=location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html?room='+room;
-  navigator.clipboard.writeText(u);$('#copy').textContent='Скопировано';setTimeout(()=>$('#copy').textContent='Скопировать ссылку для игроков',1600)
-};
 
 function tile(pid,name){
   if(players[pid])return players[pid];
@@ -136,7 +133,7 @@ function render(){
   $('#nLive').textContent=all.filter(t=>t.el.classList.contains('live')).length;
   $('#empty').style.display=all.length?'none':'block';
 }
-if($('#room').value&&params.get('room'))$('#open').click();
+if($('#room').value)$('#open').click();   // комната открывается сама
 </script>
 </body>
 </html>
