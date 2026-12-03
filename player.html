@@ -6,6 +6,7 @@
 <title>Контроль честности — игрок</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="config.js"></script>
 <style>
 :root{--bg:#f2f7f5;--card:#fff;--ink:#0f2f2c;--mute:#5f7a76;--line:#d9e6e2;--brand:#0f9d8a;--bad:#e5484d;--ok:#1fb56b}
 @media(prefers-color-scheme:dark){:root{--bg:#0c1816;--card:#13251f;--ink:#e6f3ef;--mute:#8fb0a8;--line:#22403a;--brand:#2dd4bf}}
@@ -32,13 +33,13 @@ button:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 40%,transp
   <button id="sw" class="ghost" disabled>Переключить камеру</button>
 </div>
 <script>
-/* Параметры: player.html?room=КОД&pid=ID&name=Ник&auto=1
+/* Параметры: player.html?pid=ID&name=Ник (room берётся из config.js). Старт автоматический, страница без интерфейса. Для проверки в браузере: &debug=1
    Игровой клиент (Unity WebView) может вызывать: TF.start(), TF.stop(), TF.switchCamera()
    и получать события через Android.onTF(json) / vuplex.postMessage / console "TF:{json}" */
 const $=s=>document.querySelector(s);
 const q=new URLSearchParams(location.search);
 const clean=s=>(s||'').toLowerCase().replace(/[^a-z0-9_-]/g,'').slice(0,24);
-const room=clean(q.get('room')), name=q.get('name')||'Игрок';
+const room=clean(q.get('room')||(window.TF_CONFIG&&TF_CONFIG.room)), name=q.get('name')||'Игрок';
 const pid=clean(q.get('pid'))||('p'+Math.random().toString(36).slice(2,7));
 const meta={pid,name}, JID='tf-'+room+'-judge';
 let stream=null,peer=null,conn=null,call=null,facing='user',want=false,wasLive=false,timer=null;
@@ -146,7 +147,8 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){wasLive=!!stream;if(stream)stop(true);emit('blocked','Приложение свёрнуто. Матч приостановлен')}
   else if(wasLive&&want){start()}
 });
-if(q.get('auto')==='1')start();
+if(q.get('debug')!=='1')document.body.style.display='none';   // игрок ничего не нажимает
+if(q.get('auto')!=='0')start();                               // трансляция стартует сама
 </script>
 </body>
 </html>
